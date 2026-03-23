@@ -1,197 +1,270 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { createClient } from '@/utils/supabase/client'
 import { useRouter } from 'next/navigation'
+import { Sidebar } from '@/components/sidebar'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { AlertCircle, TrendingUp, Activity, Brain as BrainIcon } from 'lucide-react'
 import Link from 'next/link'
 
-interface Assignment {
-  id: string
-  title: string
-  dueDate: string
-  priority: 'high' | 'medium' | 'low'
-  completed: boolean
-}
-
-interface MoodEntry {
-  id: string
-  mood: string
-  timestamp: string
-  stressLevel: string
-}
-
-export default function Dashboard() {
-  const router = useRouter()
+export default function DashboardPage() {
   const [user, setUser] = useState<any>(null)
-  const [assignments, setAssignments] = useState<Assignment[]>([])
-  const [moodEntries, setMoodEntries] = useState<MoodEntry[]>([])
   const [loading, setLoading] = useState(true)
+  const [stats, setStats] = useState({
+    totalAssignments: 0,
+    completedAssignments: 0,
+    upcomingDueDate: null as string | null,
+    currentMood: null as string | null,
+    focusTime: 0,
+  })
+  const router = useRouter()
+  const supabase = createClient()
 
   useEffect(() => {
-    const storedUser = localStorage.getItem('user')
-    if (!storedUser) {
-      router.push('/auth')
-      return
-    }
-    setUser(JSON.parse(storedUser))
-    setLoading(false)
-  }, [router])
+    const checkAuth = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
 
-  const handleLogout = () => {
-    localStorage.removeItem('user')
-    localStorage.removeItem('session')
-    router.push('/auth')
-  }
+      if (!session) {
+        router.push('/auth/login')
+        return
+      }
+
+      setUser(session.user)
+
+      // Fetch stats
+      const [
+        { data: assignments },
+        { data: moods },
+        { data: focusSessions },
+      ] = await Promise.all([
+        supabase
+          .from('assignments')
+          .select('*')
+          .eq('user_id', session.user.id),
+        supabase
+          .from('mood_entries')
+          .select('*')
+          .eq('user_id', session.user.id)
+          .order('created_at', { ascending: false })
+          .limit(1),
+        supabase
+          .from('focus_sessions')
+          .select('*')
+          .eq('user_id', session.user.id),
+      ])
+
+      const completed = assignments?.filter((a) => a.status === 'completed').length || 0
+      const upcoming = assignments
+        ?.filter((a) => a.status !== 'completed')
+        .sort((a, b) => new Date(a.due_date).getTime() - new Date(b.due_date).getTime())[0]?.due_date
+
+      const totalFocusTime = focusSessions?.reduce((acc, session) => {
+        const duration = new Date(session.end_time).getTime() - new Date(session.start_time).getTime()
+        return acc + duration
+      }, 0) || 0
+
+      setStats({
+        totalAssignments: assignments?.length || 0,
+        completedAssignments: completed,
+        upcomingDueDate: upcoming || null,
+        currentMood: moods?.[0]?.mood || null,
+        focusTime: Math.round(totalFocusTime / (1000 * 60)), // Convert to minutes
+      })
+
+      setLoading(false)
+    }
+
+    checkAuth()
+  }, [supabase, router])
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center space-y-4">
-          <div className="w-12 h-12 border-4 border-primary/20 border-t-primary rounded-full animate-spin mx-auto" />
-          <p className="text-muted">Loading your dashboard...</p>
+      <div className="flex items-center justify-center h-screen">
+        <div className="animate-pulse text-center">
+          <h1 className="text-2xl font-bold">Loading...</h1>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Navigation */}
-      <nav className="sticky top-0 z-50 bg-white/80 backdrop-blur border-b border-border">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <h1 className="text-2xl font-bold text-primary">Calm Guide</h1>
-          <div className="flex items-center gap-4">
-            <span className="text-sm text-muted">{user?.email}</span>
-            <button
-              onClick={handleLogout}
-              className="px-4 py-2 text-sm bg-destructive/10 text-destructive hover:bg-destructive/20 rounded-lg transition-colors"
-            >
-              Logout
-            </button>
+    <div className="flex">
+      <Sidebar />
+
+      <main className="flex-1 lg:ml-0 pt-16 lg:pt-0">
+        <div className="container mx-auto px-4 py-8">
+          {/* Welcome Section */}
+          <div className="mb-8">
+            <h1 className="text-3xl font-bold text-slate-900 dark:text-white mb-2">
+              Welcome back, {user?.user_metadata?.full_name || 'Student'}!
+            </h1>
+            <p className="text-slate-600 dark:text-slate-400">
+              Here's your overview for today
+            </p>
           </div>
-        </div>
-      </nav>
 
-      {/* Main Content */}
-      <main className="max-w-6xl mx-auto px-6 py-8">
-        {/* Welcome Section */}
-        <section className="mb-8">
-          <h2 className="text-3xl font-bold text-foreground mb-2">
-            Welcome back, {user?.email?.split('@')[0]}!
-          </h2>
-          <p className="text-muted">
-            Let's manage your time, assignments, and wellbeing today
-          </p>
-        </section>
+          {/* Stats Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-medium text-slate-600 dark:text-slate-400">
+                  Assignments
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-bold">
+                  {stats.completedAssignments}/{stats.totalAssignments}
+                </div>
+                <p className="text-xs text-slate-500 mt-1">Completed</p>
+              </CardContent>
+            </Card>
 
-        {/* Quick Actions Grid */}
-        <div className="grid md:grid-cols-4 gap-4 mb-8">
-          <Link
-            href="/assignments"
-            className="bg-white rounded-xl p-6 shadow hover:shadow-lg transition-shadow border border-border hover:border-primary"
-          >
-            <div className="text-2xl mb-2">📋</div>
-            <h3 className="font-semibold text-foreground mb-1">Assignments</h3>
-            <p className="text-sm text-muted">Manage & prioritize tasks</p>
-          </Link>
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-medium text-slate-600 dark:text-slate-400">
+                  Focus Time
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-bold">
+                  {Math.round(stats.focusTime / 60)}h
+                </div>
+                <p className="text-xs text-slate-500 mt-1">This week</p>
+              </CardContent>
+            </Card>
 
-          <Link
-            href="/mood"
-            className="bg-white rounded-xl p-6 shadow hover:shadow-lg transition-shadow border border-border hover:border-accent"
-          >
-            <div className="text-2xl mb-2">😊</div>
-            <h3 className="font-semibold text-foreground mb-1">Mood Check-in</h3>
-            <p className="text-sm text-muted">Track your mental health</p>
-          </Link>
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-medium text-slate-600 dark:text-slate-400">
+                  Current Mood
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-bold capitalize">
+                  {stats.currentMood || '—'}
+                </div>
+                <p className="text-xs text-slate-500 mt-1">Latest entry</p>
+              </CardContent>
+            </Card>
 
-          <Link
-            href="/focus"
-            className="bg-white rounded-xl p-6 shadow hover:shadow-lg transition-shadow border border-border hover:border-success"
-          >
-            <div className="text-2xl mb-2">🎯</div>
-            <h3 className="font-semibold text-foreground mb-1">Focus Mode</h3>
-            <p className="text-sm text-muted">Deep work sessions</p>
-          </Link>
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-medium text-slate-600 dark:text-slate-400">
+                  Next Deadline
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">
+                  {stats.upcomingDueDate
+                    ? new Date(stats.upcomingDueDate).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                    })
+                    : '—'}
+                </div>
+                <p className="text-xs text-slate-500 mt-1">Coming up</p>
+              </CardContent>
+            </Card>
+          </div>
 
-          <Link
-            href="/schedule"
-            className="bg-white rounded-xl p-6 shadow hover:shadow-lg transition-shadow border border-border hover:border-warning"
-          >
-            <div className="text-2xl mb-2">📅</div>
-            <h3 className="font-semibold text-foreground mb-1">My Schedule</h3>
-            <p className="text-sm text-muted">AI-optimized timeline</p>
-          </Link>
-        </div>
+          {/* Quick Actions */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+            <Card className="border-2 border-blue-200 dark:border-blue-900">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <AlertCircle className="w-5 h-5 text-blue-600" />
+                  Add Assignment
+                </CardTitle>
+                <CardDescription>Track a new assignment or task</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Link href="/assignments">
+                  <Button className="w-full bg-blue-600 hover:bg-blue-700">
+                    Create Assignment
+                  </Button>
+                </Link>
+              </CardContent>
+            </Card>
 
-        {/* Stats Overview */}
-        <div className="grid md:grid-cols-3 gap-6 mb-8">
-          {/* Mood Status */}
-          <div className="bg-white rounded-xl p-6 border border-border shadow">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-semibold text-foreground">Today's Mood</h3>
-              <span className="text-2xl">📊</span>
-            </div>
-            <div className="space-y-2">
-              <div className="text-sm text-muted">Last check-in: Just now</div>
-              <div className="flex gap-2">
-                {['😊', '😐', '😔'].map((emoji) => (
-                  <button
-                    key={emoji}
-                    className="flex-1 py-2 rounded-lg border border-border hover:bg-accent/5 transition-colors text-lg"
-                  >
-                    {emoji}
-                  </button>
-                ))}
+            <Card className="border-2 border-purple-200 dark:border-purple-900">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <BrainIcon className="w-5 h-5 text-purple-600" />
+                  Check In
+                </CardTitle>
+                <CardDescription>Log how you're feeling</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Link href="/mood">
+                  <Button className="w-full bg-purple-600 hover:bg-purple-700">
+                    Log Mood
+                  </Button>
+                </Link>
+              </CardContent>
+            </Card>
+
+            <Card className="border-2 border-amber-200 dark:border-amber-900">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Activity className="w-5 h-5 text-amber-600" />
+                  Focus Mode
+                </CardTitle>
+                <CardDescription>Start a focused work session</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Link href="/focus">
+                  <Button className="w-full bg-amber-600 hover:bg-amber-700">
+                    Start Focus
+                  </Button>
+                </Link>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Suggestions */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <TrendingUp className="w-5 h-5" />
+                Recommendations
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-3">
+                {stats.totalAssignments > 0 && (
+                  <Alert>
+                    <AlertDescription>
+                      You have {stats.totalAssignments - stats.completedAssignments} pending assignments. 
+                      {stats.upcomingDueDate && ` The next one is due on ${new Date(stats.upcomingDueDate).toLocaleDateString()}.`}
+                    </AlertDescription>
+                  </Alert>
+                )}
+                {stats.currentMood && (
+                  <Alert>
+                    <AlertDescription>
+                      Your recent mood was '{stats.currentMood}'. {
+                        stats.currentMood === 'stressed' || stats.currentMood === 'anxious'
+                          ? 'Consider taking a break with our break activities to recharge.'
+                          : 'Great! Keep up the momentum.'
+                      }
+                    </AlertDescription>
+                  </Alert>
+                )}
+                {stats.focusTime < 300 && (
+                  <Alert>
+                    <AlertDescription>
+                      You've logged less than 5 hours of focus time this week. Try activating focus mode to boost productivity.
+                    </AlertDescription>
+                  </Alert>
+                )}
               </div>
-            </div>
-          </div>
-
-          {/* Tasks Overview */}
-          <div className="bg-white rounded-xl p-6 border border-border shadow">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-semibold text-foreground">Task Status</h3>
-              <span className="text-2xl">✅</span>
-            </div>
-            <div className="space-y-3">
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted">Pending</span>
-                <span className="font-bold text-primary">0</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted">Completed</span>
-                <span className="font-bold text-success">0</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Focus Time */}
-          <div className="bg-white rounded-xl p-6 border border-border shadow">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-semibold text-foreground">Focus Today</h3>
-              <span className="text-2xl">⏱️</span>
-            </div>
-            <div className="space-y-3">
-              <div className="text-3xl font-bold text-primary">0h</div>
-              <button className="w-full py-2 bg-primary text-white rounded-lg hover:bg-primary-dark transition-colors text-sm font-semibold">
-                Start Focus Session
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Daily Insight */}
-        <div className="bg-gradient-to-r from-accent/10 to-primary/10 rounded-xl p-6 border border-accent/20">
-          <h3 className="font-semibold text-foreground mb-2">AI Insight</h3>
-          <p className="text-sm text-muted mb-4">
-            Based on your activity and mood patterns, we recommend starting with
-            high-priority tasks when your energy is highest. Remember to take
-            breaks every 45 minutes!
-          </p>
-          <Link
-            href="/schedule"
-            className="inline-block px-4 py-2 bg-primary text-white rounded-lg text-sm font-semibold hover:bg-primary-dark transition-colors"
-          >
-            Generate Optimized Schedule
-          </Link>
+            </CardContent>
+          </Card>
         </div>
       </main>
     </div>
