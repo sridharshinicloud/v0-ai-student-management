@@ -7,8 +7,8 @@ const _geist = Geist({ subsets: ["latin"] });
 const _geistMono = Geist_Mono({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: 'v0 App',
-  description: 'Created with v0',
+  title: 'Calm Guide - Student Management System',
+  description: 'AI-powered platform for managing assignments, mood, and focus for college students',
   generator: 'v0.app',
   icons: {
     icon: [
